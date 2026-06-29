@@ -29,6 +29,16 @@ class PromptBuilder:
         except Exception as e:
             logger.error(f"Failed to load base template: {e}")
             raise
+
+    @staticmethod
+    def _prefer_initial_sql_field(example_answer: str) -> str:
+        """
+        将历史 SQL 示例中的 sql 字段调整为 initial_sql 字段。
+        数据库方言示例仍然只负责展示 SQL 写法，正式输出格式由基础模板约束。
+        """
+        if not isinstance(example_answer, str):
+            return example_answer
+        return example_answer.replace('"sql":', '"initial_sql":')
     
     def build_sql_prompt(
         self,
@@ -92,6 +102,9 @@ class PromptBuilder:
             example_answer_1 = sql_template['example_answer_1_with_limit'] if enable_query_limit else sql_template['example_answer_1']
             example_answer_2 = sql_template['example_answer_2_with_limit'] if enable_query_limit else sql_template['example_answer_2']
             example_answer_3 = sql_template['example_answer_3_with_limit'] if enable_query_limit else sql_template['example_answer_3']
+            example_answer_1 = self._prefer_initial_sql_field(example_answer_1)
+            example_answer_2 = self._prefer_initial_sql_field(example_answer_2)
+            example_answer_3 = self._prefer_initial_sql_field(example_answer_3)
             
             # 构建系统提示词
             system_prompt = sql_base_template['system'].format(

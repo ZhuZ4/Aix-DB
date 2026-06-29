@@ -21,7 +21,9 @@ class AgentState(TypedDict):
     user_query: str  # 用户问题
     db_info: Optional[Dict]  # 数据库信息
     table_relationship: Optional[List[Dict[str, Any]]]  # 表关系
-    generated_sql: Optional[str]  # 生成的 SQL
+    initial_sql: Optional[str]  # 大模型生成的初始 SQL
+    generated_sql: Optional[str]  # 当前进入执行链路的 SQL
+    reasoning_trace: Optional[Dict[str, Any]]  # 大模型输出的结构化推理轨迹
     execution_result: Optional[ExecutionResult]  # SQL 执行结果
     report_summary: Optional[str]  # 报告摘要
     attempts: int = 0  # 尝试次数

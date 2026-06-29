@@ -5,22 +5,44 @@ SQL 生成节点
 
 import json
 import logging
+import re
 import traceback
 from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 
 from langchain_core.messages import SystemMessage, HumanMessage
-from langchain_core.prompts import ChatPromptTemplate
 
 from agent.text2sql.state.agent_state import AgentState
 from agent.text2sql.template.prompt_builder import PromptBuilder
 from agent.text2sql.template.schema_formatter import format_schema_to_m_schema, get_database_engine_info
 from common.llm_util import get_llm
 from model.db_connection_pool import get_db_pool
-from model.datasource_models import Datasource
 from services.datasource_service import DatasourceService
 
 logger = logging.getLogger(__name__)
+
+NO_SQL_QUERY_GENERATED = "No SQL query generated"
+
+
+def _mark_sql_generation_failed(state: AgentState) -> None:
+    state["initial_sql"] = NO_SQL_QUERY_GENERATED
+    state["generated_sql"] = NO_SQL_QUERY_GENERATED
+    state["reasoning_trace"] = {}
+    state["chart_type"] = None
+
+
+def _normalize_sql_value(sql_value: Any) -> str:
+    if isinstance(sql_value, str):
+        return sql_value
+    return str(sql_value) if sql_value else ""
+
+
+def _normalize_reasoning_trace(trace_value: Any) -> Dict[str, Any]:
+    if isinstance(trace_value, dict):
+        return trace_value
+    if trace_value:
+        return {"raw": trace_value}
+    return {}
 
 
 def sql_generate(state: AgentState) -> AgentState:
@@ -38,7 +60,7 @@ def sql_generate(state: AgentState) -> AgentState:
         db_info = state.get("db_info", {})
         if not db_info:
             logger.error("db_info 为空，无法生成 SQL")
-            state["generated_sql"] = "No SQL query generated"
+            _mark_sql_generation_failed(state)
             return state
         
         # 获取数据源信息
@@ -188,7 +210,6 @@ def sql_generate(state: AgentState) -> AgentState:
         response_content = response_content.strip()
         
         # 解析 JSON
-        import re
         result = None
         try:
             # 先尝试直接解析
@@ -198,10 +219,10 @@ def sql_generate(state: AgentState) -> AgentState:
             # 尝试修复：将 SQL 字段中的 `\` + 换行符替换为空格
             logger.warning(f"首次 JSON 解析失败: {e}，尝试修复转义序列")
             try:
-                # 使用正则表达式匹配 "sql": "..." 字段并修复其中的转义问题
+                # 使用正则表达式匹配 "initial_sql"/"sql" 字段并修复其中的转义问题
                 def fix_sql_field(match):
-                    """修复 SQL 字段中的无效转义序列"""
-                    prefix = match.group(1)  # "sql": "
+                    """修复 initial_sql/sql 字段中的无效转义序列"""
+                    prefix = match.group(1)  # "initial_sql": " 或 "sql": "
                     sql_content = match.group(2)  # SQL 内容
                     suffix = match.group(3)  # "
                     
@@ -212,9 +233,9 @@ def sql_generate(state: AgentState) -> AgentState:
                     
                     return f'{prefix}{fixed_sql}{suffix}'
                 
-                # 匹配 "sql": "..." 字段（支持多行）
+                # 匹配 "initial_sql": "..." 或 "sql": "..." 字段（支持多行）
                 fixed_content = re.sub(
-                    r'("sql"\s*:\s*")(.*?)(")',
+                    r'("(?:initial_sql|sql)"\s*:\s*")(.*?)(")',
                     fix_sql_field,
                     response_content,
                     flags=re.DOTALL
@@ -240,7 +261,7 @@ def sql_generate(state: AgentState) -> AgentState:
                             return f'{prefix}{fixed_sql}{suffix}'
                         
                         fixed_extracted = re.sub(
-                            r'("sql"\s*:\s*")(.*?)(")',
+                            r'("(?:initial_sql|sql)"\s*:\s*")(.*?)(")',
                             fix_extracted_sql,
                             extracted_json,
                             flags=re.DOTALL
@@ -255,15 +276,12 @@ def sql_generate(state: AgentState) -> AgentState:
         
         # 处理解析结果
         if result and result.get("success", True):
-            # 成功生成 SQL
-            sql = result.get("sql", "")
-            # 处理 SQL 中的转义字符（如 \n, \t 等）
-            if isinstance(sql, str):
-                # json.loads 已经处理了转义字符，但如果 SQL 中包含字面量 \n，需要额外处理
-                # 这里直接使用解析后的字符串即可，因为 json.loads 已经正确处理了转义
-                state["generated_sql"] = sql
-            else:
-                state["generated_sql"] = str(sql) if sql else ""
+            # 成功生成 SQL。initial_sql 是新字段；sql 是兼容历史提示词/训练示例的兜底字段。
+            sql = _normalize_sql_value(result.get("initial_sql") or result.get("sql", ""))
+            reasoning_trace = _normalize_reasoning_trace(result.get("reasoning_trace", {}))
+            state["initial_sql"] = sql
+            state["generated_sql"] = sql
+            state["reasoning_trace"] = reasoning_trace
             
             chart_type = result.get("chart-type", result.get("chart_type", "table"))
             state["chart_type"] = chart_type
@@ -275,22 +293,22 @@ def sql_generate(state: AgentState) -> AgentState:
                     # 保存到 state 中，以备后用（例如用于权限过滤、日志记录等）
                     state["used_tables"] = tables
                     logger.info(f"SQL 使用的表: {tables}")
+            elif isinstance(reasoning_trace.get("linked_tables"), list):
+                state["used_tables"] = reasoning_trace["linked_tables"]
+                logger.info(f"从 reasoning_trace 中获取 SQL 使用的表: {state['used_tables']}")
         elif result:
             # 生成失败（success 为 false）
             error_message = result.get("message", "无法生成 SQL")
             logger.warning(f"SQL 生成失败: {error_message}")
-            state["generated_sql"] = "No SQL query generated"
-            state["chart_type"] = None
+            _mark_sql_generation_failed(state)
         else:
             # 解析完全失败
             logger.error(f"解析 LLM 响应 JSON 失败，响应内容: {response_content[:500]}")
-            state["generated_sql"] = "No SQL query generated"
-            state["chart_type"] = None
+            _mark_sql_generation_failed(state)
 
     except Exception as e:
         traceback.print_exception(e)
         logger.error(f"SQL 生成过程中发生错误: {e}", exc_info=True)
-        state["generated_sql"] = "No SQL query generated"
-        state["chart_type"] = None
+        _mark_sql_generation_failed(state)
 
     return state
