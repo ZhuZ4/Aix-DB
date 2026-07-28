@@ -242,7 +242,7 @@ CREATE TABLE t_data_training (
   oid BIGINT DEFAULT 1,
   datasource BIGINT,
   create_time TIMESTAMP,
-  question VARCHAR(255),
+  question TEXT,
   description TEXT,
   embedding VECTOR,
   enabled BOOLEAN DEFAULT TRUE,

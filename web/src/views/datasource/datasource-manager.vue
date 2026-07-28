@@ -156,6 +156,7 @@ const getIcon = (type: string) => {
   const iconMap: Record<string, string> = {
     mysql: 'icon_mysql.svg',
     pg: 'icon_pg.svg',
+    sqlite: 'icon_sqlite.svg',
     oracle: 'icon_oracle.svg',
     sqlServer: 'icon_sqlserver.svg',
     ck: 'icon_ck.svg',

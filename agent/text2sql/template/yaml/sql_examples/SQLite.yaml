@@ -1,0 +1,58 @@
+template:
+  quot_rule: |
+    <rule>
+      SQLite 标识符使用双引号（"）包裹；不要给表名添加数据库名或 Schema 前缀。
+      点号不能包含在引号内，表别名和列名应写成 "alias"."column"。
+    </rule>
+
+  limit_rule: |
+    <rule>
+      限制行数时使用 LIMIT count，分页使用 LIMIT count OFFSET offset。
+    </rule>
+
+  other_rule: |
+    <rule>生成 SQLite 兼容 SQL，不得使用 PostgreSQL、MySQL 或 SQL Server 专属函数</rule>
+    <rule>日期时间格式化使用 date、datetime 或 strftime 函数</rule>
+    <rule>字符串拼接使用 ||，不要使用 CONCAT</rule>
+    <rule>布尔条件按实际字段值使用 0/1，不要生成 TRUE/FALSE 类型转换</rule>
+    <rule>必须为表生成简短别名，并明确列出查询字段</rule>
+    <rule>聚合表达式和计算字段必须设置稳定的英文别名</rule>
+
+  basic_example: |
+    <basic-examples>
+      <intro>
+        以下示例展示 SQLite 的标识符、日期函数、字符串拼接和 LIMIT 写法。
+      </intro>
+      <example>
+        <input>统计每个月的订单数</input>
+        <output-good>
+          SELECT strftime('%Y-%m', "o"."created_at") AS "month",
+                 COUNT("o"."id") AS "order_count"
+          FROM "orders" "o"
+          GROUP BY strftime('%Y-%m', "o"."created_at")
+          ORDER BY "month"
+        </output-good>
+      </example>
+      <example>
+        <input>查询用户完整姓名</input>
+        <output-good>
+          SELECT "u"."first_name" || ' ' || "u"."last_name" AS "full_name"
+          FROM "users" "u"
+          LIMIT 40
+        </output-good>
+      </example>
+    </basic-examples>
+
+  example_engine: SQLite 3
+  example_answer_1: |
+    {"success":true,"sql":"SELECT \"c\".\"country\" AS \"country_name\", \"c\".\"year\" AS \"year\", \"c\".\"gdp\" AS \"gdp\" FROM \"sample_country_gdp\" \"c\" ORDER BY \"c\".\"country\", \"c\".\"year\"","tables":["sample_country_gdp"],"chart-type":"line"}
+  example_answer_1_with_limit: |
+    {"success":true,"sql":"SELECT \"c\".\"country\" AS \"country_name\", \"c\".\"year\" AS \"year\", \"c\".\"gdp\" AS \"gdp\" FROM \"sample_country_gdp\" \"c\" ORDER BY \"c\".\"country\", \"c\".\"year\" LIMIT 40","tables":["sample_country_gdp"],"chart-type":"line"}
+  example_answer_2: |
+    {"success":true,"sql":"SELECT \"c\".\"country\" AS \"country_name\", \"c\".\"gdp\" AS \"gdp\" FROM \"sample_country_gdp\" \"c\" WHERE \"c\".\"year\" = '2024' ORDER BY \"c\".\"gdp\" DESC","tables":["sample_country_gdp"],"chart-type":"pie"}
+  example_answer_2_with_limit: |
+    {"success":true,"sql":"SELECT \"c\".\"country\" AS \"country_name\", \"c\".\"gdp\" AS \"gdp\" FROM \"sample_country_gdp\" \"c\" WHERE \"c\".\"year\" = '2024' ORDER BY \"c\".\"gdp\" DESC LIMIT 40","tables":["sample_country_gdp"],"chart-type":"pie"}
+  example_answer_3: |
+    {"success":true,"sql":"SELECT \"c\".\"country\" AS \"country_name\", \"c\".\"gdp\" AS \"gdp\" FROM \"sample_country_gdp\" \"c\" WHERE \"c\".\"year\" = '2025' AND \"c\".\"country\" = '中国'","tables":["sample_country_gdp"],"chart-type":"table"}
+  example_answer_3_with_limit: |
+    {"success":true,"sql":"SELECT \"c\".\"country\" AS \"country_name\", \"c\".\"gdp\" AS \"gdp\" FROM \"sample_country_gdp\" \"c\" WHERE \"c\".\"year\" = '2025' AND \"c\".\"country\" = '中国' LIMIT 40","tables":["sample_country_gdp"],"chart-type":"table"}

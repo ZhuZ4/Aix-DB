@@ -19,6 +19,7 @@ services:
       LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-}
       VITE_ENABLE_PAGE_AGENT: ${VITE_ENABLE_PAGE_AGENT:-}
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-65536}
+      SQLITE_ALLOWED_ROOT: /datasets/bird/dev
     ports:
       # 前端（通过 nginx）
       - "18080:80"
@@ -42,6 +43,8 @@ services:
       - ./volume/logs/aix-db:/var/log/aix-dbÅ
       - ./volume/logs/minio:/var/log/minio
       - ./volume/logs/postgresql:/var/log/postgresql
+      # BIRD SQLite 文件必须以只读方式挂载到应用容器
+      - ${BIRD_DEV_DATA_DIR:-/workspace/zzh/data/bird_dev}:/datasets/bird/dev:ro
       # 技能目录（挂载源代码目录，实时生效）
       - ../agent/common/skills:/aix-db/agent/common/skills
       - ../agent/deepagent/skills:/aix-db/agent/deepagent/skills

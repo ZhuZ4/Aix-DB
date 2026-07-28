@@ -150,7 +150,7 @@ class TDataTraining(Base):
     create_time: Mapped[Optional[datetime.datetime]] = mapped_column(
         TIMESTAMP, server_default=text("CURRENT_TIMESTAMP"), comment="创建时间"
     )
-    question: Mapped[Optional[str]] = mapped_column(String(255), comment="问题描述")
+    question: Mapped[Optional[str]] = mapped_column(Text, comment="问题描述")
     description: Mapped[Optional[str]] = mapped_column(Text, comment="示例SQL")
     # VECTOR 类型：用于在数据库中进行向量相似度搜索（使用 <=> 操作符）
     # 不指定维度，支持动态维度（768/1024等），pgvector 会自动处理

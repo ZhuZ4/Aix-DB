@@ -150,4 +150,3 @@ async def recalculate_embeddings_sync(request: Request):
     
     result = await recalculate_all_embeddings(modules, progress_callback)
     return result
-

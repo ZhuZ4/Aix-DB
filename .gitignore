@@ -12,6 +12,9 @@ tests/
 !tests/
 tests/*
 !tests/test_aimodel_service.py
+!tests/test_bird_vector_setup.py
+!tests/test_sqlite_datasource.py
+!tests/test_text2sql_schema_formatter.py
 !tests/test_sql_security.py
 docker/volume/
 docker/dify/volumes/*

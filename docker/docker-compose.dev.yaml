@@ -30,6 +30,7 @@ services:
       LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-}
       # 前端 PageAgent 开关（运行时注入）
       VITE_ENABLE_PAGE_AGENT: ${VITE_ENABLE_PAGE_AGENT:-}
+      SQLITE_ALLOWED_ROOT: /datasets/bird/dev
 
     ports:
       # 前端（通过 nginx）
@@ -64,6 +65,8 @@ services:
       - ./init_sql.sql:/docker-entrypoint-initdb.d/init.sql:ro
       # MinIO 数据目录
       - ./volume/minio/data:/data
+      # BIRD SQLite 文件必须以只读方式挂载到应用容器
+      - ${BIRD_DEV_DATA_DIR:-/workspace/zzh/data/bird_dev}:/datasets/bird/dev:ro
 
       # ============ 日志目录 ============
       - ./volume/logs/supervisor:/var/log/supervisor

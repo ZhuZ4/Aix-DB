@@ -114,6 +114,7 @@ def get_database_engine_info(
     """
     db_type_map = {
         "mysql": "MySQL",
+        "sqlite": "SQLite",
         "pg": "PostgreSQL",
         "postgresql": "PostgreSQL",
         "oracle": "Oracle",
@@ -138,6 +139,7 @@ def get_database_engine_info(
         # 如果没有提供版本，使用默认版本
         default_versions = {
             "MySQL": "8.0",
+            "SQLite": "3",
             "PostgreSQL": "17.6",
             "Oracle": "19c",
             "Microsoft SQL Server": "2019",
@@ -145,4 +147,3 @@ def get_database_engine_info(
         }
         version = default_versions.get(engine_name, "")
         return f"{engine_name} {version}" if version else engine_name
-

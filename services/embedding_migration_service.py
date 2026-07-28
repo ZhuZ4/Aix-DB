@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from model.db_connection_pool import get_db_pool
 from model.db_models import TTerminology, TDataTraining
-from model.datasource_models import DatasourceTable, DatasourceField
+from model.datasource_models import DatasourceTable
 from services.embedding_service import get_default_embedding_model, generate_embedding
 from services.datasource_service import DatasourceService
 from common.local_embedding import generate_embedding_local_sync, _get_local_embedding_model
@@ -491,11 +491,10 @@ async def recalculate_all_embeddings(
         results["table"] = result
         if not result["success"]:
             all_success = False
-    
+
     return {
         "success": all_success,
         "model_info": model_info,
         "results": results,
         "message": "所有 embedding 重新计算完成"
     }
-

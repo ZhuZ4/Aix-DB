@@ -65,6 +65,27 @@ async def ensure_logging_config(app, loop):
         )
 
 
+@app.before_server_start
+async def ensure_vector_schema(app, loop):
+    """
+    确保升级前创建的元数据库支持较长的训练问题。
+    """
+    import logging
+
+    logger = logging.getLogger(__name__)
+
+    try:
+        from common.vector_schema import ensure_training_question_schema
+        from model.db_connection_pool import get_db_pool
+
+        engine = get_db_pool().get_engine()
+        training_ready = ensure_training_question_schema(engine)
+        if training_ready:
+            logger.info("✅ [SERV] Vector-related metadata schema is ready")
+    except Exception as e:
+        logger.warning("⚠️ [SERV] Vector-related metadata schema check failed: %s", e)
+
+
 @app.main_process_start
 async def init_minio(app, loop):
     """

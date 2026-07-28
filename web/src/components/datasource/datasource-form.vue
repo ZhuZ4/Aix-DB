@@ -34,6 +34,7 @@ const emit = defineEmits(['update:show', 'success'])
 const datasourceTypes = [
   { label: 'MySQL', value: 'mysql' },
   { label: 'PostgreSQL', value: 'pg' },
+  { label: 'SQLite', value: 'sqlite' },
   { label: 'Oracle', value: 'oracle' },
   { label: 'SQL Server', value: 'sqlServer' },
   { label: 'ClickHouse', value: 'ck' },
@@ -58,6 +59,8 @@ const formData = reactive({
   username: '',
   password: '',
   database: '',
+  filePath: '',
+  readOnly: true,
   dbSchema: '',
   extraJdbc: '',
   timeout: 30,
@@ -85,11 +88,22 @@ const rules: FormRules = {
     { required: true, message: '请选择数据源类型', trigger: 'change' },
   ],
   host: [
-    { required: true, message: '请输入主机地址', trigger: 'blur' },
+    {
+      validator: (_rule: any, value: string) => {
+        if (formData.type !== 'sqlite' && !value) {
+          return new Error('请输入主机地址')
+        }
+        return true
+      },
+      trigger: 'blur',
+    },
   ],
   port: [
     {
       validator: (rule: any, value: any) => {
+        if (formData.type === 'sqlite') {
+          return true
+        }
         if (value === null || value === undefined || value === '' || value === 0) {
           return new Error('请输入端口号')
         }
@@ -106,7 +120,26 @@ const rules: FormRules = {
     },
   ],
   database: [
-    { required: true, message: '请输入数据库名', trigger: 'blur' },
+    {
+      validator: (_rule: any, value: string) => {
+        if (formData.type !== 'sqlite' && !value) {
+          return new Error('请输入数据库名')
+        }
+        return true
+      },
+      trigger: 'blur',
+    },
+  ],
+  filePath: [
+    {
+      validator: (_rule: any, value: string) => {
+        if (formData.type === 'sqlite' && !value) {
+          return new Error('请输入服务器内可访问的 SQLite 文件路径')
+        }
+        return true
+      },
+      trigger: 'blur',
+    },
   ],
   dbSchema: [
     { required: true, message: '请输入Schema', trigger: 'blur' },
@@ -132,6 +165,7 @@ const isSelectAll = ref(false)
 
 // 是否显示 Schema 字段
 const showSchema = computed(() => needSchemaTypes.includes(formData.type))
+const isSqlite = computed(() => formData.type === 'sqlite')
 
 // 是否显示 Oracle 连接模式
 const showOracleMode = computed(() => formData.type === 'oracle')
@@ -197,6 +231,8 @@ const initForm = async () => {
       username: '',
       password: '',
       database: '',
+      filePath: '',
+      readOnly: true,
       dbSchema: '',
       extraJdbc: '',
       timeout: 30,
@@ -308,6 +344,8 @@ const buildConfiguration = () => {
     username: formData.username,
     password: formData.password,
     database: formData.database,
+    filePath: formData.filePath,
+    readOnly: formData.readOnly,
     dbSchema: formData.dbSchema || formData.database,
     extraJdbc: formData.extraJdbc,
     timeout: formData.timeout,
@@ -729,7 +767,7 @@ watch(() => props.show, (newVal) => {
           :x-gap="24"
           :cols="2"
         >
-          <n-grid-item>
+          <n-grid-item v-if="!isSqlite">
             <n-form-item
               label="主机地址"
               path="host"
@@ -741,7 +779,7 @@ watch(() => props.show, (newVal) => {
               />
             </n-form-item>
           </n-grid-item>
-          <n-grid-item>
+          <n-grid-item v-if="!isSqlite">
             <n-form-item
               label="端口"
               path="port"
@@ -756,7 +794,7 @@ watch(() => props.show, (newVal) => {
               />
             </n-form-item>
           </n-grid-item>
-          <n-grid-item>
+          <n-grid-item v-if="!isSqlite">
             <n-form-item label="用户名">
               <n-input
                 v-model:value="formData.username"
@@ -765,7 +803,7 @@ watch(() => props.show, (newVal) => {
               />
             </n-form-item>
           </n-grid-item>
-          <n-grid-item>
+          <n-grid-item v-if="!isSqlite">
             <n-form-item label="密码">
               <n-input
                 v-model:value="formData.password"
@@ -776,7 +814,7 @@ watch(() => props.show, (newVal) => {
               />
             </n-form-item>
           </n-grid-item>
-          <n-grid-item>
+          <n-grid-item v-if="!isSqlite">
             <n-form-item
               label="数据库名"
               path="database"
@@ -784,6 +822,18 @@ watch(() => props.show, (newVal) => {
               <n-input
                 v-model:value="formData.database"
                 placeholder="请输入数据库名"
+                clearable
+              />
+            </n-form-item>
+          </n-grid-item>
+          <n-grid-item v-if="isSqlite" :span="2">
+            <n-form-item
+              label="SQLite 文件路径"
+              path="filePath"
+            >
+              <n-input
+                v-model:value="formData.filePath"
+                placeholder="/datasets/bird/dev/dev_databases/db_id/db_id.sqlite"
                 clearable
               />
             </n-form-item>

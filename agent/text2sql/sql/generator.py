@@ -67,6 +67,7 @@ def sql_generate(state: AgentState) -> AgentState:
         datasource_id = state.get("datasource_id")
         db_type = "mysql"  # 默认类型
         db_name = "database"  # 默认数据库名
+        enable_query_limit = True
         
         if datasource_id:
             try:
@@ -81,6 +82,13 @@ def sql_generate(state: AgentState) -> AgentState:
                             config = DatasourceConfigUtil.decrypt_config(ds.configuration)
                             database = config.get("database")
                             db_schema = config.get("dbSchema")
+                            query_limit_value = config.get("enableQueryLimit", True)
+                            enable_query_limit = (
+                                query_limit_value.strip().lower()
+                                in {"1", "true", "yes", "on"}
+                                if isinstance(query_limit_value, str)
+                                else bool(query_limit_value)
+                            )
                             # 对于需要 Schema 的数据库（如 PostgreSQL），优先使用 dbSchema
                             if db_type in ["pg", "oracle", "sqlServer", "kingbase", "redshift", "dm"] and db_schema:
                                 db_name = db_schema
@@ -90,6 +98,8 @@ def sql_generate(state: AgentState) -> AgentState:
                             pass
             except Exception as e:
                 logger.warning(f"获取数据源信息失败: {e}，使用默认值")
+
+        state["db_type"] = db_type
         
         # 表关系补充：在 SQL 生成阶段补充缺失的关联表，并生成外键关系信息
         # 这样可以在 SQL 生成时根据实际需要补充关联表，而不是在检索阶段就补充
@@ -135,7 +145,7 @@ def sql_generate(state: AgentState) -> AgentState:
             db_name=db_name,
             db_type=db_type,
         )
-        
+
         logger.debug(f"Schema 格式化完成，包含 {len(db_info)} 张表")
         
         # 获取数据库引擎信息
@@ -183,7 +193,7 @@ def sql_generate(state: AgentState) -> AgentState:
             terminologies=terminologies,
             data_training=data_training,
             custom_prompt=custom_prompt,
-            enable_query_limit=True,  # 启用查询限制
+            enable_query_limit=enable_query_limit,
             error_msg=error_msg,
             current_time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             change_title=False,  # 暂时不生成对话标题

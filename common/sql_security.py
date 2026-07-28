@@ -12,6 +12,7 @@ _DIALECT_ALIASES = {
     "kingbase": "postgres",
     "redshift": "redshift",
     "mysql": "mysql",
+    "sqlite": "sqlite",
     "doris": "mysql",
     "starrocks": "mysql",
     "elasticsearch": "mysql",

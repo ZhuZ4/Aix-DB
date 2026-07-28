@@ -197,7 +197,7 @@ const modules = [
     key: 'table',
     name: '表结构 Embedding',
     icon: 'i-material-symbols:database-outline',
-    description: '重新计算所有表结构的 embedding，存储在 FAISS 索引中'
+    description: '重新计算所有表结构的 embedding，存储在数据源表元数据中'
   }
 ]
 
@@ -606,4 +606,3 @@ onMounted(() => {
   }
 }
 </style>
-

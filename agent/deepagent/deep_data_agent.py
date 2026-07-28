@@ -347,7 +347,7 @@ class DeepAgent:
             if not datasource:
                 raise ValueError(f"数据源 {datasource_id} 不存在")
 
-            db_enum = DB.get_db(datasource.type, default_if_none=True)
+            db_enum = DB.get_db(datasource.type)
 
             model = get_llm(timeout=self.LLM_TIMEOUT, max_tokens=self.LLM_MAX_TOKENS)
             logger.info(f"LLM 模型已创建，超时: {self.LLM_TIMEOUT}秒，" f"递归限制: {self.RECURSION_LIMIT}")

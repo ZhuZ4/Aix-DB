@@ -21,6 +21,7 @@ DB_TYPE_TO_TEMPLATE_NAME = {
     "postgresql": "PostgreSQL",
     "pg": "PostgreSQL",
     "mysql": "MySQL",
+    "sqlite": "SQLite",
     "oracle": "Oracle",
     "sqlserver": "Microsoft_SQL_Server",
     "mssql": "Microsoft_SQL_Server",

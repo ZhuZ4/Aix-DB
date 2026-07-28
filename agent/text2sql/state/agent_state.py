@@ -32,6 +32,7 @@ class AgentState(TypedDict):
     chart_config: Optional[Dict[str, Any]]  # 图表配置（AntV 格式）
     render_data: Optional[Dict[str, Any]]  # 渲染数据(包含 columns 和 data)
     datasource_id: Optional[int]  # 数据源ID
+    db_type: Optional[str]  # 当前数据源类型（mysql、pg、sqlite 等）
     user_id: Optional[int]  # 用户ID（用于权限过滤）
     filtered_sql: Optional[str]  # 权限过滤后的SQL
     recommended_questions: Optional[List[str]]  # 推荐问题列表

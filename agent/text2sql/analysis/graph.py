@@ -59,21 +59,29 @@ def handle_datasource_error(state: AgentState) -> AgentState:
     return state
 
 
+def inspect_selected_datasource(state: AgentState) -> AgentState:
+    """在数据源选择完成后按 state 中的 datasource_id 创建连接。"""
+    return DatabaseService(state.get("datasource_id")).get_table_schema(state)
+
+
+def execute_on_selected_datasource(state: AgentState) -> AgentState:
+    """始终在当前 state 选中的数据源上执行 SQL。"""
+    return DatabaseService(state.get("datasource_id")).execute_sql(state)
+
+
 def create_graph(datasource_id: int = None):
     """
     :return:
     """
     graph = StateGraph(AgentState)
-    db_service = DatabaseService(datasource_id)
-
     graph.add_node("datasource_selector", datasource_selector)
     graph.add_node("error_handler", handle_datasource_error)
-    graph.add_node("schema_inspector", db_service.get_table_schema)
+    graph.add_node("schema_inspector", inspect_selected_datasource)
     # 优化：早期启动推荐问题生成（在后台并行执行）
     graph.add_node("early_recommender", start_early_recommender)
     graph.add_node("sql_generator", sql_generate)
     graph.add_node("permission_filter", permission_filter_injector)
-    graph.add_node("sql_executor", db_service.execute_sql)
+    graph.add_node("sql_executor", execute_on_selected_datasource)
     # 优化：并行执行 chart_generator 和 summarize（如果推荐问题已提前启动，则不包含）
     graph.add_node("parallel_collector", parallel_collect_after_sql_executor)
     # 统一收集节点：按顺序收集 summarize → 图表数据 → 推荐问题

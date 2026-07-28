@@ -4,18 +4,20 @@
 
 import json
 import logging
+import os
 import platform
 import urllib.parse
 from base64 import b64encode
 from decimal import Decimal
 from enum import Enum
+from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 
 import pymysql
 import psycopg2
 import requests
 from elasticsearch import Elasticsearch
-from sqlalchemy import create_engine, text, inspect
+from sqlalchemy import create_engine, event, text, inspect
 from sqlalchemy.exc import SQLAlchemyError
 
 # 达梦数据库驱动（可选依赖）
@@ -46,6 +48,7 @@ class DB(Enum):
     oracle = ('oracle', 'Oracle', '"', '"', ConnectType.sqlalchemy)
     sqlServer = ('sqlServer', 'SQL Server', '[', ']', ConnectType.sqlalchemy)
     ck = ('ck', 'ClickHouse', '"', '"', ConnectType.sqlalchemy)
+    sqlite = ('sqlite', 'SQLite', '"', '"', ConnectType.sqlalchemy)
     dm = ('dm', '达梦', '"', '"', ConnectType.py_driver)
     doris = ('doris', 'Apache Doris', '`', '`', ConnectType.py_driver)
     redshift = ('redshift', 'AWS Redshift', '"', '"', ConnectType.py_driver)
@@ -76,6 +79,35 @@ class DatasourceConnectionUtil:
 
     # 需要 Schema 的数据库类型
     NEED_SCHEMA_TYPES = ['sqlServer', 'pg', 'oracle', 'dm', 'redshift', 'kingbase']
+
+    @staticmethod
+    def _config_bool(config: Dict[str, Any], key: str, default: bool) -> bool:
+        value = config.get(key, default)
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "yes", "on"}
+        return bool(value)
+
+    @staticmethod
+    def get_sqlite_file_path(config: Dict[str, Any]) -> Path:
+        """解析并校验 SQLite 文件路径。"""
+        raw_path = config.get("filePath") or config.get("database")
+        if not raw_path:
+            raise ValueError("SQLite 数据源必须配置 filePath")
+
+        file_path = Path(str(raw_path)).expanduser().resolve()
+        allowed_root_value = os.getenv("SQLITE_ALLOWED_ROOT", "").strip()
+        if allowed_root_value:
+            allowed_root = Path(allowed_root_value).expanduser().resolve()
+            try:
+                file_path.relative_to(allowed_root)
+            except ValueError as exc:
+                raise ValueError(
+                    f"SQLite 文件必须位于允许目录 {allowed_root} 内"
+                ) from exc
+
+        if not file_path.is_file():
+            raise FileNotFoundError(f"SQLite 文件不存在: {file_path}")
+        return file_path
 
     @staticmethod
     def build_connection_uri(ds_type: str, config: Dict[str, Any]) -> str:
@@ -126,8 +158,59 @@ class DatasourceConnectionUtil:
                 return f"clickhouse+http://{username_encoded}:{password_encoded}@{host}:{port}/{database}?{extra_jdbc}"
             return f"clickhouse+http://{username_encoded}:{password_encoded}@{host}:{port}/{database}"
 
+        elif ds_type == "sqlite":
+            file_path = DatasourceConnectionUtil.get_sqlite_file_path(config)
+            encoded_path = urllib.parse.quote(str(file_path), safe="/:")
+            if DatasourceConnectionUtil._config_bool(config, "readOnly", True):
+                return (
+                    f"sqlite+pysqlite:///file:{encoded_path}"
+                    "?mode=ro&uri=true"
+                )
+            return f"sqlite+pysqlite:///{encoded_path}"
+
         else:
             raise ValueError(f"不支持使用 SQLAlchemy 连接的数据源类型: {ds_type}")
+
+    @staticmethod
+    def create_sqlalchemy_engine(ds_type: str, config: Dict[str, Any]):
+        """按数据源类型创建 SQLAlchemy Engine，并统一连接参数。"""
+        uri = DatasourceConnectionUtil.build_connection_uri(ds_type, config)
+        timeout = int(config.get("timeout", 30))
+
+        if ds_type == "oracle":
+            return create_engine(uri, pool_pre_ping=True)
+        if ds_type == "sqlServer":
+            return create_engine(
+                uri,
+                pool_pre_ping=True,
+                connect_args={
+                    "timeout": timeout,
+                    "login_timeout": timeout,
+                    "encryption": "off",
+                },
+            )
+        if ds_type == "sqlite":
+            engine = create_engine(
+                uri,
+                pool_pre_ping=True,
+                connect_args={"timeout": timeout, "check_same_thread": False},
+            )
+            if DatasourceConnectionUtil._config_bool(config, "readOnly", True):
+
+                @event.listens_for(engine, "connect")
+                def _enable_sqlite_query_only(dbapi_connection, _connection_record):
+                    cursor = dbapi_connection.cursor()
+                    try:
+                        cursor.execute("PRAGMA query_only = ON")
+                    finally:
+                        cursor.close()
+
+            return engine
+        return create_engine(
+            uri,
+            pool_pre_ping=True,
+            connect_args={"connect_timeout": timeout},
+        )
 
     @staticmethod
     def _get_extra_config(config: Dict[str, Any]) -> Dict[str, Any]:
@@ -180,22 +263,18 @@ class DatasourceConnectionUtil:
 
             if db.connect_type == ConnectType.sqlalchemy:
                 # SQLAlchemy 驱动的数据库
-                uri = DatasourceConnectionUtil.build_connection_uri(ds_type, config)
-                # 注意：部分驱动（如 oracledb）不支持 connect_timeout 关键字参数
-                if ds_type in ("oracle"):
-                    engine = create_engine(uri, pool_pre_ping=True)
-                elif ds_type == "sqlServer":
-                    # SQL Server 2022 需要禁用加密以兼容 pymssql
-                    # pymssql 不支持 connect_timeout，使用 login_timeout 和 timeout
-                    engine = create_engine(
-                        uri, pool_pre_ping=True, connect_args={"timeout": timeout, "login_timeout": timeout, "encryption": "off"}
-                    )
-                else:
-                    engine = create_engine(uri, pool_pre_ping=True, connect_args={"connect_timeout": timeout})
-                with engine.connect() as conn:
-                    # Oracle 要求 SELECT 必须有 FROM 子句
-                    test_sql = "SELECT 1 FROM DUAL" if ds_type in ("oracle") else "SELECT 1"
-                    conn.execute(text(test_sql))
+                engine = DatasourceConnectionUtil.create_sqlalchemy_engine(
+                    ds_type, config
+                )
+                try:
+                    with engine.connect() as conn:
+                        # Oracle 要求 SELECT 必须有 FROM 子句
+                        test_sql = (
+                            "SELECT 1 FROM DUAL" if ds_type == "oracle" else "SELECT 1"
+                        )
+                        conn.execute(text(test_sql))
+                finally:
+                    engine.dispose()
                 return True, ""
 
             else:
@@ -393,23 +472,32 @@ class DatasourceConnectionUtil:
             db = DB.get_db(ds_type)
             timeout = config.get("timeout", 30)
             extra_config = DatasourceConnectionUtil._get_extra_config(config)
+
+            if ds_type == "sqlite":
+                engine = DatasourceConnectionUtil.create_sqlalchemy_engine(
+                    ds_type, config
+                )
+                try:
+                    inspector = inspect(engine)
+                    table_names = inspector.get_table_names()
+                    view_names = inspector.get_view_names()
+                    return [
+                        {"tableName": table_name, "tableComment": ""}
+                        for table_name in dict.fromkeys(table_names + view_names)
+                        if not table_name.startswith("sqlite_")
+                    ]
+                finally:
+                    engine.dispose()
+
             sql, sql_param = DatasourceConnectionUtil._get_table_sql(ds_type, config)
 
             tables = []
 
             if db.connect_type == ConnectType.sqlalchemy:
                 # SQLAlchemy 驱动的数据库
-                uri = DatasourceConnectionUtil.build_connection_uri(ds_type, config)
-                if ds_type == "oracle":
-                    engine = create_engine(uri, pool_pre_ping=True)
-                elif ds_type == "sqlServer":
-                    # SQL Server 2022 需要禁用加密以兼容 pymssql
-                    # pymssql 不支持 connect_timeout，使用 login_timeout 和 timeout
-                    engine = create_engine(
-                        uri, pool_pre_ping=True, connect_args={"timeout": timeout, "login_timeout": timeout, "encryption": "off"}
-                    )
-                else:
-                    engine = create_engine(uri, pool_pre_ping=True, connect_args={"connect_timeout": timeout})
+                engine = DatasourceConnectionUtil.create_sqlalchemy_engine(
+                    ds_type, config
+                )
                 with engine.connect() as conn:
                     result = conn.execute(text(sql), {"param": sql_param})
                     for row in result.fetchall():
@@ -690,23 +778,34 @@ class DatasourceConnectionUtil:
             db = DB.get_db(ds_type)
             timeout = config.get("timeout", 30)
             extra_config = DatasourceConnectionUtil._get_extra_config(config)
+
+            if ds_type == "sqlite":
+                engine = DatasourceConnectionUtil.create_sqlalchemy_engine(
+                    ds_type, config
+                )
+                try:
+                    columns = inspect(engine).get_columns(table_name)
+                    return [
+                        {
+                            "fieldName": column["name"],
+                            "fieldType": str(column.get("type") or ""),
+                            "fieldComment": str(column.get("comment") or ""),
+                            "fieldIndex": index,
+                        }
+                        for index, column in enumerate(columns)
+                    ]
+                finally:
+                    engine.dispose()
+
             sql, p1, p2 = DatasourceConnectionUtil._get_field_sql(ds_type, config, table_name)
 
             fields = []
 
             if db.connect_type == ConnectType.sqlalchemy:
                 # SQLAlchemy 驱动的数据库
-                uri = DatasourceConnectionUtil.build_connection_uri(ds_type, config)
-                if ds_type == "oracle":
-                    engine = create_engine(uri, pool_pre_ping=True)
-                elif ds_type == "sqlServer":
-                    # SQL Server 2022 需要禁用加密以兼容 pymssql
-                    # pymssql 不支持 connect_timeout，使用 login_timeout 和 timeout
-                    engine = create_engine(
-                        uri, pool_pre_ping=True, connect_args={"timeout": timeout, "login_timeout": timeout, "encryption": "off"}
-                    )
-                else:
-                    engine = create_engine(uri, pool_pre_ping=True, connect_args={"connect_timeout": timeout})
+                engine = DatasourceConnectionUtil.create_sqlalchemy_engine(
+                    ds_type, config
+                )
                 with engine.connect() as conn:
                     result = conn.execute(text(sql), {"param1": p1, "param2": p2})
                     for idx, row in enumerate(result.fetchall()):
@@ -863,17 +962,9 @@ class DatasourceConnectionUtil:
 
             if db.connect_type == ConnectType.sqlalchemy:
                 # SQLAlchemy 驱动的数据库
-                uri = DatasourceConnectionUtil.build_connection_uri(ds_type, config)
-                if ds_type == "oracle":
-                    engine = create_engine(uri, pool_pre_ping=True)
-                elif ds_type == "sqlServer":
-                    # SQL Server 2022 需要禁用加密以兼容 pymssql
-                    # pymssql 不支持 connect_timeout，使用 login_timeout 和 timeout
-                    engine = create_engine(
-                        uri, pool_pre_ping=True, connect_args={"timeout": timeout, "login_timeout": timeout, "encryption": "off"}
-                    )
-                else:
-                    engine = create_engine(uri, pool_pre_ping=True, connect_args={"connect_timeout": timeout})
+                engine = DatasourceConnectionUtil.create_sqlalchemy_engine(
+                    ds_type, config
+                )
                 with engine.connect() as conn:
                     result = conn.execute(text(sql))
                     rows = result.fetchall()

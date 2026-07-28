@@ -67,4 +67,3 @@ class DatasourceAuth(Base):
     user_id: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="用户ID")
     enable: Mapped[bool] = mapped_column(default=True, comment="是否启用")
     create_time: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True, comment="创建时间")
-

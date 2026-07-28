@@ -725,7 +725,7 @@ class DatasourceService:
         fields_str = ", ".join(selected_fields) if selected_fields != ["*"] else "*"
 
         ds_type = datasource.type
-        if ds_type in ["mysql", "pg", "ck", "doris", "starrocks", "redshift", "kingbase"]:
+        if ds_type in ["mysql", "pg", "sqlite", "ck", "doris", "starrocks", "redshift", "kingbase"]:
             # MySQL / PostgreSQL / ClickHouse / Doris / StarRocks / Redshift / Kingbase 等支持 LIMIT 语法
             sql = f"SELECT {fields_str} FROM {table_identifier} LIMIT 100"
         elif ds_type in ["oracle", "dm"]:

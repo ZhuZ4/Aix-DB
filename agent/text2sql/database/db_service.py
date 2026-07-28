@@ -1,7 +1,5 @@
 import warnings
 
-from sqlalchemy import create_engine
-
 from common.datasource_util import DatasourceConfigUtil, DatasourceConnectionUtil, DB, ConnectType
 from model import Datasource
 
@@ -119,6 +117,8 @@ class DatabaseService:
         # 存储数据源的关键属性（避免 SQLAlchemy DetachedInstanceError）
         self._datasource_type = None
         self._datasource_config = None
+        initialization_error = None
+        uses_native_driver = False
 
         if datasource_id:
             try:
@@ -129,23 +129,28 @@ class DatabaseService:
                         self._datasource_type = ds.type
                         self._datasource_config = ds.configuration
                         # 检查数据源是否支持 SQLAlchemy 连接
-                        db_enum = DB.get_db(ds.type, default_if_none=True)
+                        db_enum = DB.get_db(ds.type)
                         if db_enum.connect_type == ConnectType.sqlalchemy:
                             config = DatasourceConfigUtil.decrypt_config(ds.configuration)
-                            uri = DatasourceConnectionUtil.build_connection_uri(ds.type, config)
-                            # SQL Server 2022 需要禁用加密以兼容 pymssql
-                            if ds.type == "sqlServer":
-                                self._engine = create_engine(uri, connect_args={"encryption": "off"})
-                            else:
-                                self._engine = create_engine(uri)
+                            self._engine = (
+                                DatasourceConnectionUtil.create_sqlalchemy_engine(
+                                    ds.type, config
+                                )
+                            )
                             logger.info(f"Initialized DatabaseService with datasource_id: {datasource_id}")
                         else:
                             # 对于使用原生驱动的数据库（如 Doris），不创建 SQLAlchemy engine
+                            uses_native_driver = True
                             logger.info(f"Datasource {datasource_id} ({ds.type}) uses native driver, skipping SQLAlchemy engine")
             except Exception as e:
+                initialization_error = e
                 logger.error(f"Failed to initialize datasource {datasource_id}: {e}")
 
         if not self._engine:
+            if datasource_id and not uses_native_driver:
+                raise RuntimeError(
+                    f"无法初始化数据源 {datasource_id}: {initialization_error or '数据源不存在'}"
+                )
             self._engine = db_pool.get_engine()
 
         self._faiss_index: Optional[faiss.Index] = None
@@ -208,7 +213,7 @@ class DatabaseService:
         try:
             # 0. 对于原生驱动的数据库，直接从元数据表获取注释
             if self._datasource_type and self._datasource_id:
-                db_enum = DB.get_db(self._datasource_type, default_if_none=True)
+                db_enum = DB.get_db(self._datasource_type)
                 if db_enum.connect_type == ConnectType.py_driver:
                     return self._get_table_comment_from_metadata(table_name)
 
@@ -346,6 +351,52 @@ class DatabaseService:
                 parts.append(col_info["comment"])
         return " ".join(parts)
 
+    def _get_metadata_annotations(self) -> Dict[str, Dict]:
+        """读取已同步到 Aix-DB 元数据库的表、字段描述。"""
+        if not self._datasource_id:
+            return {}
+
+        try:
+            with db_pool.get_session() as session:
+                tables = (
+                    session.query(DatasourceTable)
+                    .filter(DatasourceTable.ds_id == self._datasource_id)
+                    .all()
+                )
+                table_ids = [table.id for table in tables]
+                fields = (
+                    session.query(DatasourceField)
+                    .filter(
+                        DatasourceField.ds_id == self._datasource_id,
+                        DatasourceField.table_id.in_(table_ids),
+                    )
+                    .all()
+                    if table_ids
+                    else []
+                )
+
+                annotations = {
+                    table.table_name: {
+                        "comment": table.custom_comment
+                        or table.table_comment
+                        or "",
+                        "columns": {},
+                    }
+                    for table in tables
+                }
+                table_name_by_id = {table.id: table.table_name for table in tables}
+                for field in fields:
+                    table_name = table_name_by_id.get(field.table_id)
+                    if not table_name:
+                        continue
+                    annotations[table_name]["columns"][field.field_name] = (
+                        field.custom_comment or field.field_comment or ""
+                    )
+                return annotations
+        except Exception as exc:
+            logger.warning("读取数据源元数据描述失败: %s", exc, exc_info=True)
+            return {}
+
     def _fetch_all_table_info(self, user_id: Optional[int] = None, use_cache: bool = True) -> Dict[str, Dict]:
         """
         获取数据库中所有表的结构信息（带权限过滤和缓存）。
@@ -374,7 +425,7 @@ class DatabaseService:
         # 检查数据源是否使用原生驱动（非 SQLAlchemy）
         use_native_driver = False
         if self._datasource_type and self._datasource_id:
-            db_enum = DB.get_db(self._datasource_type, default_if_none=True)
+            db_enum = DB.get_db(self._datasource_type)
             use_native_driver = db_enum.connect_type == ConnectType.py_driver
 
         if use_native_driver and self._datasource_id:
@@ -467,9 +518,12 @@ class DatabaseService:
             except Exception as e:
                 logger.warning(f"⚠️ 获取列权限失败: {e}", exc_info=True)
 
+        metadata_annotations = self._get_metadata_annotations()
         table_info = {}
         for table_name in table_names:
             try:
+                table_annotations = metadata_annotations.get(table_name, {})
+                column_annotations = table_annotations.get("columns", {})
                 columns = {}
                 for col in inspector.get_columns(table_name):
                     # 权限过滤：如果配置了列权限，只返回有权限的字段
@@ -479,7 +533,11 @@ class DatabaseService:
 
                     columns[col["name"]] = {
                         "type": str(col["type"]),
-                        "comment": str(col["comment"] or ""),
+                        "comment": str(
+                            col.get("comment")
+                            or column_annotations.get(col["name"])
+                            or ""
+                        ),
                     }
 
                 # 如果过滤后没有字段，跳过该表
@@ -487,12 +545,23 @@ class DatabaseService:
                     logger.debug(f"⚠️ 表 {table_name} 无可用字段（权限过滤后），跳过")
                     continue
 
-                foreign_keys = [
-                    f"{fk['constrained_columns'][0]} -> {fk['referred_table']}.{fk['referred_columns'][0]}"
-                    for fk in inspector.get_foreign_keys(table_name)
-                ]
+                foreign_keys = []
+                for foreign_key in inspector.get_foreign_keys(table_name):
+                    referred_table = foreign_key.get("referred_table")
+                    constrained_columns = foreign_key.get("constrained_columns") or []
+                    referred_columns = foreign_key.get("referred_columns") or []
+                    if not referred_table:
+                        continue
+                    foreign_keys.extend(
+                        f"{table_name}.{source}={referred_table}.{target}"
+                        for source, target in zip(
+                            constrained_columns, referred_columns
+                        )
+                    )
 
-                table_comment = self._get_table_comment(table_name)
+                table_comment = self._get_table_comment(table_name) or str(
+                    table_annotations.get("comment") or ""
+                )
 
                 table_info[table_name] = {
                     "columns": columns,
@@ -1305,7 +1374,7 @@ class DatabaseService:
             # 检查数据源是否使用原生驱动
             use_native_driver = False
             if self._datasource_type and self._datasource_id:
-                db_enum = DB.get_db(self._datasource_type, default_if_none=True)
+                db_enum = DB.get_db(self._datasource_type)
                 use_native_driver = db_enum.connect_type == ConnectType.py_driver
 
             if use_native_driver and self._datasource_config:

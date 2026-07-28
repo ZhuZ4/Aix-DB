@@ -84,6 +84,7 @@ async def get_datasource_list(req: request.Request):
             for ds in datasources:
                 # 解密配置信息
                 configuration = ds.configuration
+                config_dict = {}
                 if configuration:
                     try:
                         import json
@@ -117,8 +118,9 @@ async def get_datasource_list(req: request.Request):
                         "type_name": ds.type_name,
                         "status": ds.status,
                         "num": ds.num,
-                        "host": config_dict["host"],
-                        "database": config_dict["database"],
+                        "host": config_dict.get("host")
+                        or config_dict.get("filePath", ""),
+                        "database": config_dict.get("database", ""),
                         "create_time": (
                             ds.create_time.isoformat() if ds.create_time else None
                         ),

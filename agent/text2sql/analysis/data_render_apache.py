@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 # 数据库类型到 sqlglot 方言的映射（与 data_render_antv.py 保持一致）
 DB_TYPE_TO_DIALECT = {
     "mysql": "mysql",
+    "sqlite": "sqlite",
     "postgresql": "postgres",
     "pg": "postgres",
     "oracle": "oracle",

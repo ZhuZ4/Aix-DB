@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 # 对于 sqlglot 不直接支持的数据源，映射到最接近的兼容方言
 DB_TYPE_TO_DIALECT = {
     "mysql": "mysql",
+    "sqlite": "sqlite",
     "postgresql": "postgres",
     "pg": "postgres",
     "oracle": "oracle",

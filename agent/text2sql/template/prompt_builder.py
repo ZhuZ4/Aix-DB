@@ -397,4 +397,3 @@ class PromptBuilder:
         except Exception as e:
             logger.error(f"Failed to build summarizer prompt: {e}", exc_info=True)
             raise
-

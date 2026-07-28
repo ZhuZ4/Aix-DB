@@ -24,7 +24,7 @@ def get_db_quote_config(db_type: str) -> Dict[str, str]:
     """
     db_type_lower = db_type.lower()
     
-    if db_type_lower in ['postgresql', 'pg', 'oracle', 'clickhouse', 'dm', 'redshift', 'elasticsearch', 'es']:
+    if db_type_lower in ['postgresql', 'pg', 'sqlite', 'oracle', 'clickhouse', 'dm', 'redshift', 'elasticsearch', 'es']:
         # PostgreSQL, Oracle, ClickHouse, 达梦, AWS Redshift, Elasticsearch 使用双引号
         return {"prefix": '"', "suffix": '"'}
     elif db_type_lower in ['mysql', 'doris']:
@@ -407,4 +407,3 @@ def trans_filter_tree(
         return conditions[0]
     else:
         return " AND ".join(conditions)
-
